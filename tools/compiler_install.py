@@ -5,7 +5,8 @@ gets `--accept-license`; `SR_BOT_NO_COMPILER_INSTALL=1` turns this off. Only the
 the bot's own code run, never a PR's: they read Microsoft's images and check every package and binary by SHA-256.
 Nothing is installed system-wide. The compiler goes to `bot-toolchains/msvc-<id>` beside the runners config, which
 `runners.load` adds to the local host once the install finished. Each compiler is tried once: a failure is noted in
-`msvc-<id>.failed` there, and the bot goes on leaving those PRs to other bots (delete the file to try again).
+`msvc-<id>.failed` there, and the bot goes on leaving those PRs to other bots (delete the file and restart the bot to
+try again). An installer ended by a signal (a service stop) is not a failure: the next start tries again.
 """
 from pathlib import Path
 import shutil
@@ -37,6 +38,12 @@ def enable(run, log, environ):
         f'licence terms for this bot\'s owner; {OPT_OUT}=1 turns this off')
 
 
+def disable():
+    """`request` installs nothing from now on; the polling bot is leaving."""
+    global _run, _log
+    _run, _log = None, print
+
+
 def running():
     return any(t.is_alive() for t in _threads)
 
@@ -66,16 +73,17 @@ def _start(toolset):
     failed = dest.with_name(dest.name + '.failed')
     _seen.add(toolset)
     if failed.is_file():
-        _log(f'compiler install: {toolset} failed before and is not tried again; see and delete {failed}')
+        _log(f'compiler install: {toolset} failed before and is not tried again; see {failed}, delete it and restart the bot')
         return
     unpacker = 'cabextract' if info['installer'] == 'vs2005_sdk.py' else 'msiextract'
     if sys.platform != 'win32' and not shutil.which(unpacker):
-        _log(f'compiler install: {toolset} not installed: {unpacker} is missing, and the bot installs no packages')
+        _log(f'compiler install: {toolset} not installed: {unpacker} is missing, and the bot installs no packages; install it and restart the bot')
         return
     if not (Path(host['msvc']) / 'VC').is_dir():
-        _log(f'compiler install: {toolset} not installed: the default compiler is not at {host["msvc"]}')
+        _log(f'compiler install: {toolset} not installed: the default compiler is not at {host["msvc"]}; '
+             'set it up and restart the bot')
         return
-    thread = threading.Thread(target=_install, args=(toolset, info, host, dest, failed), daemon=True)
+    thread = threading.Thread(target=_install, args=(_run, toolset, info, host, dest, failed), daemon=True)
     _threads.append(thread)
     thread.start()
 
@@ -87,7 +95,7 @@ def command(toolset, info, host, dest, work):
             '--work', str(work), *(['--wrapper'] if host['loader'] == 'wine' else [])]
 
 
-def _install(toolset, info, host, dest, failed):
+def _install(run, toolset, info, host, dest, failed):
     from verifier import runners
     from verifier.vs2015_u2 import rmtree
     work = dest.with_name(dest.name + '.work')
@@ -103,7 +111,13 @@ def _install(toolset, info, host, dest, failed):
             _log(f'compiler install: {toolset} ({info["what"]}) started, --accept-license passed as this bot\'s '
                  f'owner accepts the licence ({info["licence"]}); {OPT_OUT}=1 turns this off; into {dest}')
             try:
-                done = _run(command(toolset, info, host, dest, work), str(TOOLS.parent), None, TIMEOUT)
+                done = run(command(toolset, info, host, dest, work), str(TOOLS.parent), None, TIMEOUT)
+                if done.returncode < 0:  # ended by a signal: a service stop reaches the installer too
+                    _log(f'compiler install: {toolset} interrupted (signal {-done.returncode}); the next start tries again')
+                    for left in (dest, work):
+                        if left.exists():
+                            rmtree(left)
+                    return
                 why = None if done.returncode == 0 else done.stderr.decode(errors='replace').strip()[-400:]
                 why = why if why is None else why or f'exit {done.returncode}'
             except Exception as exc:  # the time limit among them

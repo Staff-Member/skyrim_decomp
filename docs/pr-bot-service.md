@@ -32,7 +32,8 @@ pinned installer of `tools/verifier/`, which reads Microsoft's own image and che
 SHA-256. It needs no administrator rights, changes nothing outside `bot-toolchains/` beside the runners config (about
 1.5 GB a compiler), and has 30 minutes. It needs the default compiler at the local host's `msvc`, and outside Windows
 `msiextract` (VS 2015) or `cabextract` (VS 2005) on the service's PATH; the bot installs no packages. Each compiler is
-tried once: after a failure, delete `bot-toolchains/msvc-<id>.failed` to try again. The log lines start with
+tried once: after a failure, delete `bot-toolchains/msvc-<id>.failed` and restart the bot to try again; restart it too
+after installing a missing tool or the default compiler. An install stopped with the service is done again at the next start. The log lines start with
 `compiler install:`. Only these three have an installer.
 
 To install one by hand instead, after a person has read and accepted Microsoft's

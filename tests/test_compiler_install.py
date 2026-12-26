@@ -112,6 +112,38 @@ class CompilerInstall(unittest.TestCase):
         self.install()
         self.assertEqual(len(self.calls), 1)
 
+    def test_an_installer_ended_by_a_signal_is_not_a_failure(self):
+        self.enable()
+        self.code = -15
+        self.install(VS2005)
+        dest = runners.bot_toolchain_dir(self.config, VS2005)
+        self.assertFalse(dest.exists())
+        self.assertFalse(dest.with_name(dest.name + '.failed').exists())
+        compiler_install._seen.clear()  # as after a restart
+        self.code = 0
+        self.install(VS2005)
+        self.assertEqual(list(self.toolchains()), [VS2005])
+
+    def test_only_a_live_poll_enables_the_installer_and_only_until_main_returns(self):
+        for argv, calls in ((['--poll'], 1), (['--poll', '--dry-run'], 0)):
+            enabled = []
+
+            def poll(*_args, **_options):
+                enabled.append(compiler_install._run is not None)
+                return 0
+
+            with self.subTest(argv=argv), mock.patch.dict(os.environ, {'SR_BOT_BOARD': '0'}), \
+                    mock.patch.object(pr_bot, 'Bot') as bot, mock.patch.object(pr_bot, 'poll', poll), \
+                    mock.patch.object(pr_bot.signal, 'signal'), \
+                    mock.patch.object(pr_bot.bot_awake, 'keep_awake', return_value='x'), \
+                    mock.patch.object(pr_bot.bot_sources, 'refresh'), \
+                    mock.patch.object(compiler_install, 'enable', wraps=compiler_install.enable) as enable:
+                os.environ.pop(compiler_install.OPT_OUT, None)
+                bot.return_value.work, bot.return_value.root = self.dir / 'bot', self.dir
+                self.assertEqual(pr_bot.main(argv), 0)
+                self.assertEqual((enable.call_count, enabled), (calls, [bool(calls)]))
+                self.assertIsNone(compiler_install._run)
+
     def test_a_pr_left_for_a_compiler_asks_for_its_install(self):
         self.enable()
         state = {'no_toolchain': [VS2005]}

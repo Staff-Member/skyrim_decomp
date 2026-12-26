@@ -7943,6 +7943,7 @@ class Bot:
             recipe = toolsets.declared_recipe(self.base_text(head, cpp) or '', None)
             if recipe:
                 found.add(toolsets.toolset_of_recipe(self.tree, recipe))
+        found.discard(toolsets.DEFAULT)  # every local or ssh host has it
         # The runners config is read only for a unit that declares a recipe.
         lacking = found and lacking_toolchains(found)
         if lacking:
@@ -13268,6 +13269,7 @@ def main(argv=None):
         finally:
             if compiler_install.running():
                 kill_live_groups()  # an install must not outlive the bot; the next start does it again
+            compiler_install.disable()  # tests call `main` in one process; nothing after it may install
     if standalone_dry_run:
         try:
             if not dry_run_open_prs(bot, a.seed_state, a.sample_limit):
